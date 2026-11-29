@@ -1,7 +1,7 @@
 import requests
 from typing import Any, Dict, List, Optional
 import asyncio
-from services.jml.auth import get_token
+from services.jml.auth import get_token_hr
 import dotenv
 import os
 import json
@@ -322,7 +322,7 @@ async def main():
 
         try:
             # 1. Authenticate and fetch from HR API
-            token = get_token()
+            token = get_token_hr()
             all_employees = await fetch_all_hr_employees(token)
 
             if all_employees.get("items"):

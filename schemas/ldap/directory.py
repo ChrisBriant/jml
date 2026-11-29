@@ -14,6 +14,7 @@ class LDAPLoginRequest(BaseModel):
 class LoginSuccessResponse(BaseModel):
     success: bool = True
     message: str = "Authentication successful"
+    token : str
 
 
 class LDAPActionResponse(BaseModel):

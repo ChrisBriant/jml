@@ -75,7 +75,7 @@ async def login(
         path="/",                 # Cookie is valid across the whole domain
     )
 
-    return LoginSuccessResponse()
+    return LoginSuccessResponse(token=jwt_token)
 
 
 @router.post(
