@@ -29,6 +29,8 @@ COOKIE_NAME = "access_token"
 COOKIE_MAX_AGE = int(os.environ.get("JWT_EXPIRATION_MINUTES", 480)) * 60  # in seconds (8 hours)
 IS_PRODUCTION = os.environ.get("ENVIRONMENT", "development").lower() == "production"
 
+LDAP_BASE_DN = os.environ.get("LDAP_BASE_DN", "dc=neuropunk")
+
 def get_ldap_service() -> LDAPService:
     """Dependency provider for LDAPService."""
     return LDAPService()
@@ -152,12 +154,13 @@ async def create_user_ldap(
     summary="List Users",
 )
 async def get_users_ldap(
+    target_dn : str = LDAP_BASE_DN,
     service: LDAPService = Depends(get_ldap_service),
     current_user: TokenClaims = Depends(require_groups(["GLOBAL_READER","GLOBAL_ADMIN"]))
 ):
-    """Retrieve all users registered under the base directory."""
+    """Retrieve all users registered under the base directory or target ou."""
     print("CURRENT USER IS", current_user)
-    return service.get_users()
+    return service.get_users(search_base=target_dn)
 
 
 @router.get(
