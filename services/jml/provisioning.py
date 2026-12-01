@@ -35,7 +35,7 @@ async def main():
     async with SessionLocal() as session:
         all_onboarded = await IGAUser.get_all(session)
         print("ONBOARDED USERS", all_onboarded[0].__dict__)
-
+        print("ONBOARDED USER DEPARTMENT", all_onboarded[0].department.__dict__)
 
 
 if __name__ == "__main__":

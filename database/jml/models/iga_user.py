@@ -8,6 +8,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
+    ForeignKey,
     String,
     UniqueConstraint,
     Uuid,
@@ -18,7 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import relationship, selectinload
 
-from ..db import AsyncSession, Base  # Separate JML database Base & AsyncSession
+from ..db import AsyncSession, Base
 from .enums import EmploymentStatus, EmploymentType
 
 
@@ -59,6 +60,11 @@ class IGAUser(Base):
         nullable=False,
         index=True,
     )
+    employee_number = Column(
+        String,
+        nullable=True,
+        index=True,
+    )
     username = Column(
         String,
         unique=True,
@@ -69,7 +75,12 @@ class IGAUser(Base):
     last_name = Column(String, nullable=False)
     email = Column(String, unique=True, nullable=True, index=True)
     job_title = Column(String, nullable=False)
-    department_id = Column(Uuid(as_uuid=True), nullable=True, index=True)
+    department_id = Column(
+        Uuid(as_uuid=True),
+        ForeignKey("iga_departments.department_id"),
+        nullable=True,
+        index=True,
+    )
     manager_id = Column(Uuid(as_uuid=True), nullable=True, index=True)
     employment_status = Column(
         Enum(EmploymentStatus, name="iga_employment_status_enum"),
@@ -94,6 +105,11 @@ class IGAUser(Base):
         nullable=False,
         default=lambda: datetime.now(timezone.utc),
         onupdate=lambda: datetime.now(timezone.utc),
+    )
+
+    department = relationship(
+        "IGADepartment",
+        back_populates="users",
     )
 
     # Generic polymorphic links (no DB FK so IGAProvisioning/IGAAudit work for GROUPs etc.)
@@ -121,6 +137,7 @@ class IGAUser(Base):
     @classmethod
     def _default_options(cls):
         return (
+            selectinload(cls.department),
             selectinload(cls.provisioning_records),
             selectinload(cls.audit_logs),
         )
@@ -136,6 +153,7 @@ class IGAUser(Base):
         employment_type: EmploymentType,
         start_date: date,
         source_system: str = "HR_SYSTEM",
+        employee_number: Optional[str] = None,
         username: Optional[str] = None,
         email: Optional[str] = None,
         department_id: Optional[uuid.UUID] = None,
@@ -145,8 +163,9 @@ class IGAUser(Base):
     ):
         now = datetime.now(timezone.utc)
         iga_user = cls(
-            source_system=source_system,
+            source_system=source_system.strip().upper(),
             source_id=str(source_id),
+            employee_number=employee_number,
             username=username,
             first_name=first_name,
             last_name=last_name,
@@ -197,6 +216,7 @@ class IGAUser(Base):
             return None
 
         allowed_fields = {
+            "employee_number",
             "username",
             "first_name",
             "last_name",
@@ -247,6 +267,7 @@ class IGAUser(Base):
         employment_type: EmploymentType,
         start_date: date,
         source_system: str = "HR_SYSTEM",
+        employee_number: Optional[str] = None,
         username: Optional[str] = None,
         email: Optional[str] = None,
         department_id: Optional[uuid.UUID] = None,
@@ -263,18 +284,20 @@ class IGAUser(Base):
         """
         from .iga_audit import IGAAudit
 
+        source_system_norm = source_system.strip().upper()
         source_id_str = str(source_id)
         existing = await cls.get_by_source_id(
             db=db,
             source_id=source_id_str,
-            source_system=source_system,
+            source_system=source_system_norm,
         )
 
         if existing is None:
             created = await cls.create_one(
                 db=db,
-                source_system=source_system,
+                source_system=source_system_norm,
                 source_id=source_id_str,
+                employee_number=employee_number,
                 username=username,
                 first_name=first_name,
                 last_name=last_name,
@@ -297,14 +320,15 @@ class IGAUser(Base):
                 action="JOINER_DETECTED",
                 description=(
                     f"Ingested user '{created.first_name} {created.last_name}' "
-                    f"from {source_system} (source_id={source_id_str})"
+                    f"from {source_system_norm} (source_id={source_id_str})"
                 ),
-                details={"source_system": source_system, "source_id": source_id_str},
+                details={"source_system": source_system_norm, "source_id": source_id_str},
             )
             refreshed = await cls.get_by_id(db, created.user_id)
             return refreshed, "JOINER", {}
 
         incoming_values = {
+            "employee_number": employee_number,
             "username": username,
             "first_name": first_name,
             "last_name": last_name,
@@ -370,7 +394,7 @@ class IGAUser(Base):
             action=audit_action,
             description=(
                 f"{event_type} update for user '{updated.first_name} {updated.last_name}' "
-                f"from {source_system}"
+                f"from {source_system_norm}"
             ),
             details=changed_fields,
         )
@@ -420,9 +444,23 @@ class IGAUser(Base):
             select(cls)
             .options(*cls._default_options())
             .where(
-                cls.source_system == source_system,
+                cls.source_system == source_system.strip().upper(),
                 cls.source_id == str(source_id),
             )
+        )
+        return result.scalar_one_or_none()
+
+    @classmethod
+    async def get_by_employee_number(
+        cls,
+        db: AsyncSession,
+        employee_number: str,
+    ):
+        """Retrieve an IGA user by HR employee number."""
+        result = await db.execute(
+            select(cls)
+            .options(*cls._default_options())
+            .where(cls.employee_number == employee_number)
         )
         return result.scalar_one_or_none()
 
@@ -474,7 +512,7 @@ class IGAUser(Base):
         db: AsyncSession,
         department_id: uuid.UUID,
     ):
-        """Retrieve all IGA users belonging to an HR department."""
+        """Retrieve all IGA users belonging to an IGA department."""
         result = await db.execute(
             select(cls)
             .options(*cls._default_options())

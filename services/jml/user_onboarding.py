@@ -9,6 +9,7 @@ from uuid import UUID
 from datetime import datetime, timezone
 from pydantic import ValidationError
 from database.jml.models.iga_user import IGAUser
+from database.jml.models.iga_department import IGADepartment
 from database.jml.models.jml_cycle_run import JMLCycleRun
 from database.jml.db import AsyncSession, SessionLocal
 from schemas.iga.iga import HREmployeeToIGAUser
@@ -31,8 +32,9 @@ async def sync_hr_employees_and_report(
     cycle_id: Optional[UUID] = None,
 ) -> Dict[str, Any]:
     """
-    Sync a list of HR employee objects into the JML database (IGAUser + IGAAudit),
-    log the cycle run in JMLCycleRun, and return the sync report.
+    Sync HR departments and employees into the JML database
+    (IGADepartment + IGAUser + IGAAudit), log the cycle run in JMLCycleRun,
+    and return the sync report.
     """
     if cycle_id is not None:
         cycle = await JMLCycleRun.get_by_id(jml_db, cycle_id)
@@ -51,10 +53,12 @@ async def sync_hr_employees_and_report(
         errors: List[Dict[str, Any]] = []
         unchanged_count = 0
 
+        # Cache {source_dept_id: (iga_department_id, dept_name)} for this cycle
+        synced_departments: Dict[str, tuple[UUID, str]] = {}
+
         for raw_emp in employees:
             raw_id = raw_emp.get("employee_id")
             raw_name = f"{raw_emp.get('first_name', '')} {raw_emp.get('last_name', '')}".strip()
-            hr_department_name = (raw_emp.get("department") or {}).get("name")
 
             try:
                 mapped = HREmployeeToIGAUser.model_validate(raw_emp)
@@ -69,16 +73,49 @@ async def sync_hr_employees_and_report(
                 )
                 continue
 
+            resolved_department_id: Optional[UUID] = None
+            resolved_department_name: Optional[str] = None
+
+            if mapped.department is not None:
+                dept_source_id = str(mapped.department.source_id)
+                if dept_source_id in synced_departments:
+                    resolved_department_id, resolved_department_name = synced_departments[dept_source_id]
+                else:
+                    iga_dept, dept_event, _ = await IGADepartment.upsert_from_source(
+                        db=jml_db,
+                        **mapped.department.to_upsert_kwargs(source_system=source_system),
+                    )
+                    if iga_dept is None or dept_event == "ERROR":
+                        errors.append(
+                            {
+                                "source_id": str(mapped.source_id),
+                                "employee_number": mapped.employee_number,
+                                "full_name": f"{mapped.first_name} {mapped.last_name}",
+                                "reason": f"Failed to upsert IGADepartment ({dept_source_id})",
+                            }
+                        )
+                        continue
+
+                    resolved_department_id = iga_dept.department_id
+                    resolved_department_name = iga_dept.name
+                    synced_departments[dept_source_id] = (
+                        resolved_department_id,
+                        resolved_department_name,
+                    )
+
             iga_user, event_type, changed_fields = await IGAUser.upsert_from_source(
                 db=jml_db,
-                **mapped.to_upsert_kwargs(source_system=source_system),
+                **mapped.to_upsert_kwargs(
+                    source_system=source_system,
+                    resolved_department_id=resolved_department_id,
+                ),
             )
 
             if iga_user is None or event_type == "ERROR":
                 errors.append(
                     {
                         "source_id": str(mapped.source_id),
-                        "employee_number": raw_emp.get("employee_number"),
+                        "employee_number": mapped.employee_number,
                         "full_name": f"{mapped.first_name} {mapped.last_name}",
                         "reason": "Database integrity error while upserting IGAUser",
                     }
@@ -89,16 +126,22 @@ async def sync_hr_employees_and_report(
                 unchanged_count += 1
                 continue
 
+            dept_name = (
+                iga_user.department.name
+                if iga_user.department is not None
+                else resolved_department_name
+            )
+
             base_entry = {
                 "user_id": str(iga_user.user_id),
                 "source_id": iga_user.source_id,
-                "employee_number": raw_emp.get("employee_number"),
+                "employee_number": iga_user.employee_number,
                 "username": iga_user.username,
                 "full_name": f"{iga_user.first_name} {iga_user.last_name}",
                 "email": iga_user.email,
                 "job_title": iga_user.job_title,
                 "department_id": str(iga_user.department_id) if iga_user.department_id else None,
-                "department_name": hr_department_name,
+                "department_name": dept_name,
                 "employment_status": iga_user.employment_status.value,
             }
 
