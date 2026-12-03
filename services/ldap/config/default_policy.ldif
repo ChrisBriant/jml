@@ -1,0 +1,17 @@
+dn: ou=Policies,dc=neuropunk
+objectClass: top
+objectClass: organizationalUnit
+ou: Policies
+
+dn: cn=default,ou=Policies,dc=neuropunk
+objectClass: top
+objectClass: device
+objectClass: pwdPolicy
+cn: default
+pwdAttribute: userPassword
+pwdLockout: TRUE
+pwdMaxFailure: 5
+pwdFailureCountInterval: 300
+pwdLockoutDuration: 0
+pwdMinLength: 8
+pwdAllowUserChange: TRUE

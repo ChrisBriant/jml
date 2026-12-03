@@ -15,6 +15,7 @@ from datetime import datetime, timezone, timedelta
 import jwt
 from pathlib import Path
 from ldap3 import SUBTREE  # Ensure this is imported at top of ldap.py
+from ldap3.core.exceptions import LDAPException
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 dotenv.load_dotenv(ROOT_DIR / ".env")
@@ -213,12 +214,15 @@ class LDAPService:
         if not user_dn:
             return {"result": 32, "description": "noSuchObject"}
 
-        lock_timestamp = "00000101000000Z"
-        self.connection.modify(
-            user_dn,
-            {"pwdAccountLockedTime": [(MODIFY_REPLACE, [lock_timestamp])]}
-        )
-        return self.connection.result
+        lock_timestamp = "000001010000Z"
+        try:
+            self.connection.modify(
+                user_dn,
+                {"pwdAccountLockedTime": [(MODIFY_REPLACE, [lock_timestamp])]},
+            )
+            return self.connection.result
+        except LDAPException as exc:
+            return {"result": 80, "description": str(exc)}
 
     def delete_user(self, uid: str) -> dict:
         """Delete a user entry by uid."""
