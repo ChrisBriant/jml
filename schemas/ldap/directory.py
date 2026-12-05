@@ -34,15 +34,16 @@ class LDAPUser(BaseModel):
     uid: str = Field(min_length=1, max_length=64)
     cn: str = Field(min_length=1, max_length=256)
     sn: str = Field(min_length=1, max_length=128)
-    given_name: str = Field(min_length=1, max_length=128)
+    given_name: str | None = Field(default=None, min_length=1, max_length=128)
     mail: EmailStr
     department: str | None = None
     title: str | None = None
-    
+
     # JML Lifecycle Fields
     employee_number: str | None = Field(default=None, description="e.g. EMP-001234")
     employee_type: str | None = Field(default=None, description="e.g. Permanent, Contractor, Intern")
-    
+    enabled: bool = True
+
     dn: str | None = None
 
     object_classes: list[str] = Field(
@@ -53,6 +54,7 @@ class LDAPUser(BaseModel):
             "inetOrgPerson",
         ]
     )
+
 
 
 

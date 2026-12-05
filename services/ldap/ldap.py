@@ -75,6 +75,36 @@ class LDAPService:
     # USER OPERATIONS
     # ==========================================
 
+
+    @staticmethod
+    def _get_first_attr(entry, attr_name: str) -> str | None:
+        attr = getattr(entry, attr_name, None)
+        if attr and attr.values:
+            return str(attr.values[0])
+        return None
+
+    def _entry_to_ldap_user(self, entry) -> LDAPUser:
+        locked_attr = getattr(entry, "pwdAccountLockedTime", None)
+        is_locked = bool(locked_attr and locked_attr.values)
+
+        obj_classes_attr = getattr(entry, "objectClass", None)
+        object_classes = list(obj_classes_attr.values) if obj_classes_attr else []
+
+        return LDAPUser(
+            uid=self._get_first_attr(entry, "uid") or "",
+            cn=self._get_first_attr(entry, "cn") or "",
+            sn=self._get_first_attr(entry, "sn") or "",
+            given_name=self._get_first_attr(entry, "givenName"),
+            mail=self._get_first_attr(entry, "mail"),
+            department=self._get_first_attr(entry, "ou"),
+            title=self._get_first_attr(entry, "title"),
+            employee_number=self._get_first_attr(entry, "employeeNumber"),
+            employee_type=self._get_first_attr(entry, "employeeType"),
+            enabled=not is_locked,
+            dn=entry.entry_dn,
+            object_classes=object_classes,
+        )
+
     def create_user(self, user: LDAPUser) -> dict:
         dn = user.dn or f"uid={user.uid},{self.people_ou}"
 
@@ -83,9 +113,11 @@ class LDAPService:
             "uid": user.uid,
             "cn": user.cn,
             "sn": user.sn,
-            "givenName": user.given_name,
             "mail": str(user.mail),
         }
+
+        if user.given_name:
+            attributes["givenName"] = user.given_name
 
         if user.department:
             attributes["ou"] = user.department
@@ -101,11 +133,17 @@ class LDAPService:
             attributes["employeeType"] = str(user.employee_type)
 
         self.connection.add(dn, attributes=attributes)
-        return self.connection.result
+        result = self.connection.result
+
+        if result.get("result") == 0 and not user.enabled:
+            self.disable_user(user.uid)
+
+        return result
 
     def get_users(
-            self, 
-            search_base : str | None = None) -> list[LDAPUser]:
+        self,
+        search_base: str | None = None,
+    ) -> list[LDAPUser]:
         self.connection.search(
             search_base=search_base or self.base_dn,
             search_filter="(objectClass=inetOrgPerson)",
@@ -120,28 +158,12 @@ class LDAPService:
                 "title",
                 "employeeNumber",
                 "employeeType",
-                "objectClass"
-            ]
+                "objectClass",
+                "pwdAccountLockedTime",
+            ],
         )
 
-        users = []
-        for entry in self.connection.entries:
-            users.append(
-                LDAPUser(
-                    uid=str(entry.uid),
-                    cn=str(entry.cn),
-                    sn=str(entry.sn),
-                    given_name=str(entry.givenName),
-                    mail=str(entry.mail),
-                    department=str(entry.ou) if entry.ou else None,
-                    title=str(entry.title) if entry.title else None,
-                    employee_number=str(entry.employeeNumber) if entry.employeeNumber else None,
-                    employee_type=str(entry.employeeType) if entry.employeeType else None,
-                    dn=entry.entry_dn,
-                    object_classes=list(entry.objectClass)
-                )
-            )
-        return users
+        return [self._entry_to_ldap_user(entry) for entry in self.connection.entries]
 
     def get_user(self, uid: str) -> LDAPUser | None:
         self.connection.search(
@@ -158,27 +180,15 @@ class LDAPService:
                 "title",
                 "employeeNumber",
                 "employeeType",
-                "objectClass"
-            ]
+                "objectClass",
+                "pwdAccountLockedTime",
+            ],
         )
 
         if not self.connection.entries:
             return None
 
-        entry = self.connection.entries[0]
-        return LDAPUser(
-            uid=str(entry.uid),
-            cn=str(entry.cn),
-            sn=str(entry.sn),
-            given_name=str(entry.givenName),
-            mail=str(entry.mail),
-            department=str(entry.ou) if entry.ou else None,
-            title=str(entry.title) if entry.title else None,
-            employee_number=str(entry.employeeNumber) if entry.employeeNumber else None,
-            employee_type=str(entry.employeeType) if entry.employeeType else None,
-            dn=entry.entry_dn,
-            object_classes=list(entry.objectClass)
-        )
+        return self._entry_to_ldap_user(self.connection.entries[0])
 
     def update_user(self, uid: str, updates: LDAPUserUpdate) -> dict:
         user_dn = self._get_dn_by_filter(f"(&(objectClass=inetOrgPerson)(uid={uid}))")

@@ -5,7 +5,7 @@ from uuid import UUID
 
 from database.jml.db import AsyncSession
 from database.jml.models.iga_user import IGAUser
-
+from schemas.iga.iga import CorrelatedUser
 
 @dataclass
 class ProvisionResult:
@@ -47,4 +47,12 @@ class Connector(ABC):
         jml_db: AsyncSession,
     ) -> List[ProvisionResult]:
         """Provision a list of IGAUsers to the target system and update JML state."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def correlate(
+        self,
+        users: List[IGAUser],
+    ) -> List[CorrelatedUser]:
+        """Compare IGAUsers against the target directory without making changes."""
         raise NotImplementedError

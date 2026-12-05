@@ -6,14 +6,6 @@ from typing import Any, Dict, List, Optional, Set
 import requests
 
 from database.jml.db import AsyncSession
-# from database.jml.models import (
-#     EmploymentStatus,
-#     IGAAudit,
-#     IGAProvisioning,
-#     IGAUser,
-#     ProvisioningAction,
-#     SyncStatus,
-# )
 from database.jml.models.iga_audit import IGAAudit
 from database.jml.models.iga_provisioning import IGAProvisioning
 from database.jml.models.iga_user import IGAUser
@@ -23,6 +15,13 @@ from database.jml.models.enums import SyncStatus
 from database.jml.models.jml_cycle_run import JMLCycleRun
 from database.jml.models.iga_department import IGADepartment
 from .base import Connector, ProvisionResult
+
+from schemas.iga.iga import (
+    AttributeChange,
+    CorrelatedUser,
+    CorrelationStatus,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -547,3 +546,122 @@ class LdapConnector(Connector):
                 )
 
         return results
+
+
+    async def correlate(
+            self,
+            users: List[IGAUser],
+        ) -> List[CorrelatedUser]:
+            """
+            Match a list of IGAUsers against LDAP users in the directory and mark each as:
+            - UNCORRELATED: no matching employee_number (source_id) found in LDAP
+            - ACTIVE: matched in target_ou_dn with matching attributes and enabled state
+            - CHANGED: matched in target_ou_dn with attribute and/or enabled differences
+            - OTHER_OU: matched in LDAP outside target_ou_dn
+            """
+            existing_ldap_users = await self.fetch_users()
+
+            by_employee_number: Dict[str, Dict[str, Any]] = {}
+            for ldap_user in existing_ldap_users:
+                emp_num = ldap_user.get("employee_number")
+                if emp_num:
+                    by_employee_number[emp_num] = ldap_user
+
+            correlated_results: List[CorrelatedUser] = []
+
+            for iga_user in users:
+                full_name = f"{iga_user.first_name} {iga_user.last_name}".strip()
+                expected_enabled = self._should_be_enabled(iga_user.employment_status)
+                existing_ldap = by_employee_number.get(iga_user.source_id)
+
+                # 1. Not found in LDAP -> UNCORRELATED
+                if existing_ldap is None:
+                    note = None
+                    if iga_user.employment_status in TERMINAL_EMPLOYMENT_STATUSES:
+                        note = f"Terminal status ({iga_user.employment_status.value}); not in LDAP"
+
+                    correlated_results.append(
+                        CorrelatedUser(
+                            iga_user_id=iga_user.user_id,
+                            source_id=iga_user.source_id,
+                            employee_number=iga_user.employee_number,
+                            full_name=full_name,
+                            email=iga_user.email,
+                            employment_status=iga_user.employment_status,
+                            target_system=self.target_system,
+                            status=CorrelationStatus.UNCORRELATED,
+                            current_enabled=None,
+                            expected_enabled=expected_enabled,
+                            notes=note,
+                        )
+                    )
+                    continue
+
+                existing_uid = existing_ldap.get("uid")
+                existing_dn = existing_ldap.get("dn")
+                current_enabled = existing_ldap.get("enabled")
+
+                # 2. Found in LDAP, but under a different OU -> OTHER_OU
+                if existing_dn and not self._is_in_target_ou(existing_dn):
+                    correlated_results.append(
+                        CorrelatedUser(
+                            iga_user_id=iga_user.user_id,
+                            source_id=iga_user.source_id,
+                            employee_number=iga_user.employee_number,
+                            full_name=full_name,
+                            email=iga_user.email,
+                            employment_status=iga_user.employment_status,
+                            target_system=self.target_system,
+                            status=CorrelationStatus.OTHER_OU,
+                            target_uid=existing_uid,
+                            target_dn=existing_dn,
+                            current_enabled=current_enabled,
+                            expected_enabled=expected_enabled,
+                            notes=f"Exists in another OU ({existing_dn}); expected '{self.target_ou_dn}'",
+                        )
+                    )
+                    continue
+
+                # 3. Found in target_ou_dn -> compare mapped attributes + enabled state
+                mapped = self.map_user(iga_user, uid=existing_uid or "")
+                updates = self._build_update_payload(mapped, existing_ldap)
+
+                changed_attributes: Dict[str, AttributeChange] = {
+                    field: AttributeChange(
+                        old=existing_ldap.get(field),
+                        new=new_val,
+                    )
+                    for field, new_val in updates.items()
+                }
+
+                if current_enabled is not None and current_enabled != expected_enabled:
+                    changed_attributes["enabled"] = AttributeChange(
+                        old=current_enabled,
+                        new=expected_enabled,
+                    )
+
+                status = (
+                    CorrelationStatus.CHANGED
+                    if changed_attributes
+                    else CorrelationStatus.ACTIVE
+                )
+
+                correlated_results.append(
+                    CorrelatedUser(
+                        iga_user_id=iga_user.user_id,
+                        source_id=iga_user.source_id,
+                        employee_number=iga_user.employee_number,
+                        full_name=full_name,
+                        email=iga_user.email,
+                        employment_status=iga_user.employment_status,
+                        target_system=self.target_system,
+                        status=status,
+                        target_uid=existing_uid,
+                        target_dn=existing_dn,
+                        current_enabled=current_enabled,
+                        expected_enabled=expected_enabled,
+                        changed_attributes=changed_attributes,
+                    )
+                )
+
+            return correlated_results

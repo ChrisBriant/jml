@@ -1,3 +1,4 @@
+import enum
 from datetime import date, datetime
 from typing import Any, Dict, Optional
 from uuid import UUID
@@ -117,3 +118,31 @@ class IGAUserResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     department: Optional[IGADepartmentSummary] = None
+
+class CorrelationStatus(str, enum.Enum):
+    UNCORRELATED = "UNCORRELATED"  # Does not exist in LDAP
+    ACTIVE = "ACTIVE"              # Exists in target OU and all attributes + enabled match
+    CHANGED = "CHANGED"            # Exists in target OU with attribute or enabled differences
+    OTHER_OU = "OTHER_OU"          # Exists in LDAP, but under a different OU than target_ou_dn
+
+
+class AttributeChange(BaseModel):
+    old: Optional[Any] = None
+    new: Optional[Any] = None
+
+
+class CorrelatedUser(BaseModel):
+    iga_user_id: UUID
+    source_id: str
+    employee_number: Optional[str] = None
+    full_name: str
+    email: Optional[str] = None
+    employment_status: EmploymentStatus
+    target_system: str
+    status: CorrelationStatus
+    target_uid: Optional[str] = None
+    target_dn: Optional[str] = None
+    current_enabled: Optional[bool] = None
+    expected_enabled: bool
+    changed_attributes: Dict[str, AttributeChange] = Field(default_factory=dict)
+    notes: Optional[str] = None
