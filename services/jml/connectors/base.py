@@ -8,6 +8,13 @@ from database.jml.models.iga_user import IGAUser
 from schemas.iga.iga import CorrelatedUser
 
 @dataclass
+class ConnectorStatus:
+    target_system: str
+    connected: bool
+    status_code: Optional[int] = None
+    message: Optional[str] = None
+
+@dataclass
 class ProvisionResult:
     user_id: UUID
     source_id: str
@@ -55,4 +62,10 @@ class Connector(ABC):
         users: List[IGAUser],
     ) -> List[CorrelatedUser]:
         """Compare IGAUsers against the target directory without making changes."""
+        raise NotImplementedError
+
+
+    @abstractmethod
+    async def get_connector_status(self) -> ConnectorStatus:
+        """Check connectivity and authentication against the target system."""
         raise NotImplementedError

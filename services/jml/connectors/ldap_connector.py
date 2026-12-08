@@ -14,7 +14,7 @@ from database.jml.models.enums import ProvisioningAction
 from database.jml.models.enums import SyncStatus
 from database.jml.models.jml_cycle_run import JMLCycleRun
 from database.jml.models.iga_department import IGADepartment
-from .base import Connector, ProvisionResult
+from .base import Connector, ProvisionResult, ConnectorStatus
 
 from schemas.iga.iga import (
     AttributeChange,
@@ -68,6 +68,7 @@ class LdapConnector(Connector):
         self.directory_prefix = "/" + directory_prefix.strip("/")
         self.directory_base_dn = directory_base_dn.strip() if directory_base_dn else None
         self.update_http_method = update_http_method.strip().upper()
+
 
     # -----------------------------------------------------------------------
     # Auth & HTTP Helpers (using requests inside asyncio.to_thread)
@@ -665,3 +666,56 @@ class LdapConnector(Connector):
                 )
 
             return correlated_results
+
+    async def get_connector_status(
+        self,
+        status_path: Optional[str] = None,
+    ) -> ConnectorStatus:
+        """
+        Verify connectivity and auth against the LDAP API using LDAP_API_BASE_URL
+        (falling back to self.base_url). Defaults to calling GET /directory/users
+        scoped to self.target_ou_dn unless a dedicated status_path (e.g. '/health') is passed.
+        """
+        resolved_base_url = (
+            os.environ.get("LDAP_API_BASE_URL") or self.base_url
+        ).rstrip("/")
+
+        if status_path:
+            url = f"{resolved_base_url}/{status_path.lstrip('/')}"
+            params = None
+        else:
+            url = f"{resolved_base_url}{self.directory_prefix}/users"
+            params = {"target_dn": self.target_ou_dn}
+
+        def _check_sync() -> ConnectorStatus:
+            try:
+                with self._build_session() as session:
+                    response = session.get(
+                        url,
+                        params=params,
+                        timeout=self.timeout,
+                    )
+
+                if 200 <= response.status_code < 300:
+                    return ConnectorStatus(
+                        target_system=self.target_system,
+                        connected=True,
+                        status_code=response.status_code,
+                        message="Connected to LDAP API",
+                    )
+
+                return ConnectorStatus(
+                    target_system=self.target_system,
+                    connected=False,
+                    status_code=response.status_code,
+                    message=response.text or f"HTTP {response.status_code}",
+                )
+            except requests.RequestException as exc:
+                return ConnectorStatus(
+                    target_system=self.target_system,
+                    connected=False,
+                    status_code=None,
+                    message=str(exc),
+                )
+
+        return await asyncio.to_thread(_check_sync)
