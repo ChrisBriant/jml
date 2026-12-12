@@ -14,7 +14,7 @@ from database.jml.models.enums import ProvisioningAction
 from database.jml.models.enums import SyncStatus
 from database.jml.models.jml_cycle_run import JMLCycleRun
 from database.jml.models.iga_department import IGADepartment
-from .base import Connector, ProvisionResult, ConnectorStatus
+from .base import Connector, ProvisionResult, ConnectorStatus, TargetConnector
 
 from schemas.iga.iga import (
     AttributeChange,
@@ -40,7 +40,7 @@ TERMINAL_EMPLOYMENT_STATUSES = {
 }
 
 
-class LdapConnector(Connector):
+class LdapConnector(TargetConnector):
     """Target connector that provisions IGAUsers into OpenLDAP via the /directory API."""
 
     def __init__(

@@ -7,12 +7,14 @@ from database.jml.db import AsyncSession
 from database.jml.models.iga_user import IGAUser
 from schemas.iga.iga import CorrelatedUser
 
+
 @dataclass
 class ConnectorStatus:
     target_system: str
     connected: bool
     status_code: Optional[int] = None
     message: Optional[str] = None
+
 
 @dataclass
 class ProvisionResult:
@@ -27,7 +29,7 @@ class ProvisionResult:
 
 
 class Connector(ABC):
-    """Abstract base class for JML target system connectors."""
+    """Base class for all JML connectors (source and target systems)."""
 
     target_system: str
 
@@ -39,8 +41,17 @@ class Connector(ABC):
 
     @abstractmethod
     async def fetch_users(self, **kwargs) -> List[Dict[str, Any]]:
-        """Fetch existing users from the target system via API."""
+        """Fetch users from the external system via API."""
         raise NotImplementedError
+
+    @abstractmethod
+    async def get_connector_status(self) -> ConnectorStatus:
+        """Check connectivity and authentication against the external system."""
+        raise NotImplementedError
+
+
+class TargetConnector(Connector, ABC):
+    """Base class for JML target systems that support correlation and provisioning."""
 
     @abstractmethod
     def map_user(self, iga_user: IGAUser, uid: str) -> Dict[str, Any]:
@@ -62,10 +73,4 @@ class Connector(ABC):
         users: List[IGAUser],
     ) -> List[CorrelatedUser]:
         """Compare IGAUsers against the target directory without making changes."""
-        raise NotImplementedError
-
-
-    @abstractmethod
-    async def get_connector_status(self) -> ConnectorStatus:
-        """Check connectivity and authentication against the target system."""
         raise NotImplementedError

@@ -5,13 +5,18 @@ from schemas.iga.iga import CorrelatedUser
 from database.jml.db import AsyncSession, SessionLocal
 from database.jml.models.iga_user import IGAUser
 from services.jml.connectors.ldap_connector import LdapConnector
+from services.jml.connectors.hr_connector import HRConnector
 from services.jml.auth import get_token_hr,get_token_lark
 from schemas.iga.iga import IGAUserResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Response, Depends
 import os
 import asyncio
 import requests
+import logging
 from services.jml.connectors.base import ConnectorStatus
+from services.jml.connectors.registry import get_connector_config
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Joiners Movers Leavers"])
 
@@ -79,12 +84,9 @@ async def get_connector_status(
     """
         Get the status of a connector
     """
-    #TODO : Needs to get the token for the HR system in the same manner
-    #       Needs to have a form of selection
-    #       Need to add the HR Connector class with get_connection_status implemented
+    config = get_connector_config(connector_id)
     try:
-        token_lark = await asyncio.to_thread(get_token_lark)
-        print("Token Lark",token_lark)
+        token = await asyncio.to_thread(config.token_provider)
     except requests.RequestException as exc:
         status_code = (
             exc.response.status_code
@@ -92,19 +94,23 @@ async def get_connector_status(
             else None
         )
         return ConnectorStatus(
-            target_system="OPENLDAP",
+            target_system=config.target_system,
             connected=False,
             status_code=status_code,
-            message=f"Lark authentication endpoint unreachable: {exc}",
+            message=f"{config.target_system} authentication endpoint unreachable: {exc}",
         )
-    
 
-    #Create LDAP connect
-    ldap_connector = LdapConnector("ou=People,dc=neuropunk",token_lark,DIRECTORY_BASE_URL)
-    connector_status = await ldap_connector.get_connector_status()
-    print("CONNECTOR STATUS", connector_status)
+    connector = config.builder(token)
+    connector_status = await connector.get_connector_status()
+
     if connector_status.connected:
-        print("LDAP connector is ready:", connector_status.status_code)
+        logger.info("%s connector is ready (%s)", config.target_system, connector_status.status_code)
     else:
-        print("LDAP connector unavailable:", connector_status.status_code, status.message)
+        logger.warning(
+            "%s connector unavailable (%s): %s",
+            config.target_system,
+            connector_status.status_code,
+            connector_status.message,
+        )
+
     return connector_status
