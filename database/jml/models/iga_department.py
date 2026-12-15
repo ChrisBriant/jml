@@ -221,18 +221,21 @@ class IGADepartment(Base):
             if created is None:
                 return None, "ERROR", {}
 
+            created_id = created.department_id
+            created_name = created.name
+
             await IGAAudit.create_one(
                 db=db,
                 entity_type="DEPARTMENT",
-                entity_id=created.department_id,
+                entity_id=created_id,
                 action="CREATED",
                 description=(
-                    f"Ingested department '{created.name}' from {source_system_norm} "
+                    f"Ingested department '{created_name}' from {source_system_norm} "
                     f"(source_id={source_id_str})"
                 ),
                 details={"source_system": source_system_norm, "source_id": source_id_str},
             )
-            refreshed = await cls.get_by_id(db, created.department_id)
+            refreshed = await cls.get_by_id(db, created_id)
             return refreshed, "CREATED", {}
 
         incoming_values = {
@@ -264,17 +267,20 @@ class IGADepartment(Base):
         if updated is None:
             return None, "ERROR", changed_fields
 
+        updated_id = updated.department_id
+        updated_name = updated.name
+
         await IGAAudit.create_one(
             db=db,
             entity_type="DEPARTMENT",
-            entity_id=updated.department_id,
+            entity_id=updated_id,
             action="UPDATED",
             description=(
-                f"Updated department '{updated.name}' from {source_system_norm}"
+                f"Updated department '{updated_name}' from {source_system_norm}"
             ),
             details=changed_fields,
         )
-        refreshed = await cls.get_by_id(db, updated.department_id)
+        refreshed = await cls.get_by_id(db, updated_id)
         return refreshed, "UPDATED", changed_fields
 
     @classmethod

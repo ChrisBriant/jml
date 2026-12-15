@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 from enum import Enum as PyEnum
 from typing import Any, Optional
 
+
 from sqlalchemy import (
     Column,
     Date,
@@ -310,23 +311,23 @@ class IGAUser(Base):
                 start_date=start_date,
                 end_date=end_date,
             )
-            if created is None:
-                return None, "ERROR", {}
+            created_id = created.user_id
+            created_full_name = f"{created.first_name} {created.last_name}"
 
             await IGAAudit.create_one(
                 db=db,
                 entity_type="USER",
-                entity_id=created.user_id,
+                entity_id=created_id,
                 action="JOINER_DETECTED",
                 description=(
-                    f"Ingested user '{created.first_name} {created.last_name}' "
+                    f"Ingested user '{created_full_name}' "
                     f"from {source_system_norm} (source_id={source_id_str})"
                 ),
                 details={"source_system": source_system_norm, "source_id": source_id_str},
             )
-            refreshed = await cls.get_by_id(db, created.user_id)
+            refreshed = await cls.get_by_id(db, created_id)
             return refreshed, "JOINER", {}
-
+        
         incoming_values = {
             "employee_number": employee_number,
             "username": username,
@@ -384,24 +385,24 @@ class IGAUser(Base):
             user_id=existing.user_id,
             updates=raw_updates,
         )
-        if updated is None:
-            return None, "ERROR", changed_fields
+        updated_id = updated.user_id
+        updated_full_name = f"{updated.first_name} {updated.last_name}"
 
         await IGAAudit.create_one(
             db=db,
             entity_type="USER",
-            entity_id=updated.user_id,
+            entity_id=updated_id,
             action=audit_action,
             description=(
-                f"{event_type} update for user '{updated.first_name} {updated.last_name}' "
+                f"{event_type} update for user '{updated_full_name}' "
                 f"from {source_system_norm}"
             ),
             details=changed_fields,
         )
-
-        refreshed = await cls.get_by_id(db, updated.user_id)
+        refreshed = await cls.get_by_id(db, updated_id)
         return refreshed, event_type, changed_fields
 
+    
     @classmethod
     async def delete_by_id(
         cls,

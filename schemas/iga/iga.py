@@ -146,3 +146,6 @@ class CorrelatedUser(BaseModel):
     expected_enabled: bool
     changed_attributes: Dict[str, AttributeChange] = Field(default_factory=dict)
     notes: Optional[str] = None
+
+class OnboardInputSchema(BaseModel):
+    source_system : str = "HR_SYSTEM"

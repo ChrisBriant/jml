@@ -46,6 +46,11 @@ async def sync_hr_employees_and_report(
             triggered_by=triggered_by,
         )
 
+    active_cycle_id = cycle.cycle_id if cycle is not None else None
+    employee_list = (
+        employees.get("items", []) if isinstance(employees, dict) else employees
+    )
+
     try:
         new_employees: List[Dict[str, Any]] = []
         moved_department_employees: List[Dict[str, Any]] = []
@@ -56,7 +61,7 @@ async def sync_hr_employees_and_report(
         # Cache {source_dept_id: (iga_department_id, dept_name)} for this cycle
         synced_departments: Dict[str, tuple[UUID, str]] = {}
 
-        for raw_emp in employees:
+        for raw_emp in employee_list:
             raw_id = raw_emp.get("employee_id")
             raw_name = f"{raw_emp.get('first_name', '')} {raw_emp.get('last_name', '')}".strip()
 
@@ -173,11 +178,11 @@ async def sync_hr_employees_and_report(
                 )
 
         report = {
-            "cycle_id": str(cycle.cycle_id) if cycle else None,
+            "cycle_id": str(active_cycle_id) if active_cycle_id else None,
             "generated_at": datetime.now(timezone.utc).isoformat(),
             "source_system": source_system,
             "statistics": {
-                "total_processed": len(employees),
+                "total_processed": len(employee_list),
                 "new": len(new_employees),
                 "moved_departments": len(moved_department_employees),
                 "changed": len(changed_employees),
@@ -191,11 +196,10 @@ async def sync_hr_employees_and_report(
                 "errors": errors,
             },
         }
-
-        if cycle is not None:
+        if active_cycle_id is not None:
             await JMLCycleRun.complete_cycle(
                 db=jml_db,
-                cycle_id=cycle.cycle_id,
+                cycle_id=active_cycle_id,
                 report=report,
             )
 
@@ -203,13 +207,14 @@ async def sync_hr_employees_and_report(
 
     except Exception as exc:
         await jml_db.rollback()
-        if cycle is not None:
+        if active_cycle_id is not None:
             await JMLCycleRun.fail_cycle(
                 db=jml_db,
-                cycle_id=cycle.cycle_id,
+                cycle_id=active_cycle_id,
                 error_message=str(exc),
             )
         raise
+
 
 def print_sync_report(report: Dict[str, Any]) -> None:
     """Print a readable summary of the JML sync statistics and affected employees."""
@@ -362,6 +367,7 @@ async def main():
             cycle_type="HR_SYNC",
             triggered_by="SCHEDULER",
         )
+        cycle_id = cycle.cycle_id if cycle is not None else None
 
         try:
             # 1. Authenticate and fetch from HR API
@@ -375,7 +381,7 @@ async def main():
             jml_cycle_report = await sync_hr_employees_and_report(
                 jml_db=session,
                 employees=all_employees["items"],
-                cycle_id=cycle.cycle_id if cycle else None,
+                cycle_id=cycle_id,
             )
             print_sync_report(jml_cycle_report)
 
@@ -385,7 +391,7 @@ async def main():
             if cycle is not None:
                 await JMLCycleRun.fail_cycle(
                     db=session,
-                    cycle_id=cycle.cycle_id,
+                    cycle_id=cycle_id,
                     error_message=str(exc),
                 )
             raise

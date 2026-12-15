@@ -1,18 +1,21 @@
 
 from typing import AsyncGenerator, Dict, List, Optional, Set
 from uuid import UUID
-from schemas.iga.iga import CorrelatedUser
+from schemas.iga.iga import CorrelatedUser, OnboardInputSchema
 from database.jml.db import AsyncSession, SessionLocal
+from database.jml.models.jml_cycle_run import JMLCycleRun
 from database.jml.models.iga_user import IGAUser
 from services.jml.connectors.ldap_connector import LdapConnector
 from services.jml.connectors.hr_connector import HRConnector
 from services.jml.auth import get_token_hr,get_token_lark
+from services.jml.user_onboarding import sync_hr_employees_and_report,fetch_all_hr_employees
 from schemas.iga.iga import IGAUserResponse
 from fastapi import APIRouter, Depends, HTTPException, Query, status, Response, Depends
 import os
 import asyncio
 import requests
 import logging
+import traceback
 from services.jml.connectors.base import ConnectorStatus
 from services.jml.connectors.registry import get_connector_config
 
@@ -48,6 +51,59 @@ async def get_onboarded_users(
     onboarded_users_result = [ IGAUserResponse.model_validate(user) for user in all_onboarded_users]
     return onboarded_users_result
 
+
+@router.post(
+    "/onboard/users",
+    response_model=Dict,
+    status_code=status.HTTP_200_OK,
+    summary="Onboard new users",
+)
+async def onboard_users(
+    system_data: OnboardInputSchema,
+    db: AsyncSession = Depends(get_db),
+):
+    """Perform the onboarding process."""
+    cycle = await JMLCycleRun.start_cycle(
+        db=db,
+        source_system=system_data.source_system,
+        cycle_type="HR_SYNC",
+        triggered_by="MANUAL",
+    )
+    cycle_id = cycle.cycle_id if cycle is not None else None
+    config = get_connector_config(1)
+
+    try:
+        token = await asyncio.to_thread(config.token_provider)
+    except requests.RequestException as exc:
+        if cycle_id is not None:
+            await JMLCycleRun.fail_cycle(
+                db=db,
+                cycle_id=cycle_id,
+                error_message=f"Source system unavailable: {exc}",
+            )
+        raise HTTPException(status_code=400, detail="Source system unavailable")
+
+    try:
+        all_employees = await fetch_all_hr_employees(token)
+        onboarded_report = await sync_hr_employees_and_report(
+            db,
+            all_employees["items"],
+            system_data.source_system,
+            "MANUAL",
+            cycle_id,
+        )
+    except Exception as exc:
+        traceback.print_exc()
+        await db.rollback()
+        if cycle_id is not None:
+            await JMLCycleRun.fail_cycle(
+                db=db,
+                cycle_id=cycle_id,
+                error_message=str(exc),
+            )
+        raise HTTPException(status_code=400, detail="JML Cycle Failed to Run")
+
+    return onboarded_report
 
 
 @router.get(
